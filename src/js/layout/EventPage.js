@@ -1,37 +1,43 @@
 import { ScrollTrigger } from 'gsap/ScrollTrigger';
 
 const EventPage = ( $ ) => {
-	const locationSelect = document.getElementById( 'location' );
-	const eventSelect = document.getElementById( 'event-type' );
-	const hasFilterBtns = document.querySelector( '.filter-btn' );
+	const normalize = ( value ) => ( value || '' ).toString().trim().toLowerCase();
+	const ALL_VALUES = new Set( [ '', 'all', '*', 'any', 'alle', 'tous', 'tout', 'toutes' ] );
 
-	if ( ! locationSelect && ! eventSelect && ! hasFilterBtns && ! document.querySelector( '[data-location], [data-event], .event-items' ) ) {
+	const getLocationSelects = () => Array.from( document.querySelectorAll( '#location, #location-m, select[name="location"], select[name="location-m"]' ) );
+	const getEventSelect = () => document.querySelector( '#event-type, select[name="event-type"]' );
+
+	if (
+		! getLocationSelects().length &&
+		! getEventSelect() &&
+		! document.querySelector( '.filter-btn, [data-location], [data-event], .event-items, .section-events, .no-event-section, #no-event-section, .no-events-section, #no-events-section, .no-events, #no-events' )
+	) {
 		return;
 	}
 
-	const normalize = ( value ) => ( value || '' ).toString().trim().toLowerCase();
-
-	const ALL_VALUES = [ '', 'all', '*', 'any', 'alle', 'tous', 'tout', 'toutes' ];
-
-	// Возвращает объект с выбранным значением или null, если выбрано "все"
 	const getFilterData = ( select ) => {
 		if ( ! select || select.selectedIndex < 0 ) {
 			return null;
 		}
 
 		const option = select.options[ select.selectedIndex ];
-		const value = normalize( select.value );
-		const text = normalize( option?.textContent );
-
-		if ( ! option || option.disabled || ALL_VALUES.includes( value ) || ALL_VALUES.includes( text ) ) {
+		if ( ! option || option.disabled ) {
 			return null;
 		}
 
-		return {
-			value,
-			text,
-			option,
-		};
+		const value = normalize( select.value );
+		const text = normalize( option.textContent );
+
+		if ( ALL_VALUES.has( value ) || ALL_VALUES.has( text ) ) {
+			return null;
+		}
+
+		return { value, text };
+	};
+
+	const getActiveLocationSelect = () => {
+		const selects = getLocationSelects();
+		return selects.find( ( s ) => getFilterData( s ) ) || selects[ 0 ] || null;
 	};
 
 	const matchFilter = ( itemValRaw, filterData ) => {
@@ -44,33 +50,71 @@ const EventPage = ( $ ) => {
 			return false;
 		}
 
-		const filterVal = filterData.value;
-		const filterText = filterData.text;
-
-		if ( itemVal === filterVal || itemVal === filterText ) {
+		const { value, text } = filterData;
+		if ( itemVal === value || itemVal === text ) {
 			return true;
 		}
 
 		const parts = itemVal.split( /[,|\s]+/ ).map( ( s ) => s.trim() ).filter( Boolean );
-		if ( parts.includes( filterVal ) || parts.includes( filterText ) ) {
+		if ( ( value && parts.includes( value ) ) || ( text && parts.includes( text ) ) ) {
 			return true;
 		}
 
-		if ( filterVal && ( itemVal.includes( filterVal ) || filterVal.includes( itemVal ) ) ) {
-			return true;
-		}
-
-		if ( filterText && ( itemVal.includes( filterText ) || filterText.includes( itemVal ) ) ) {
-			return true;
-		}
-
-		return false;
+		return ( value && ( itemVal.includes( value ) || value.includes( itemVal ) ) ) ||
+			( text && ( itemVal.includes( text ) || text.includes( itemVal ) ) );
 	};
 
-	const syncFilterButtons = ( activeOption ) => {
-		const evEl = document.getElementById( 'event-type' ) || document.querySelector( 'select[name="event-type"]' ) || eventSelect;
-		const filterData = activeOption || getFilterData( evEl );
+	const syncLocationSelects = ( sourceEl ) => {
+		if ( ! sourceEl ) {
+			return;
+		}
 
+		const val = normalize( sourceEl.value );
+		const sourceText = normalize( sourceEl.options?.[ sourceEl.selectedIndex ]?.textContent );
+
+		getLocationSelects().forEach( ( select ) => {
+			if ( select === sourceEl ) {
+				return;
+			}
+
+			const options = Array.from( select.options || [] );
+			const isAll = ALL_VALUES.has( val ) || ALL_VALUES.has( sourceText );
+			const opt = isAll
+				? options.find( ( o ) => ALL_VALUES.has( normalize( o.value ) ) || ALL_VALUES.has( normalize( o.textContent ) ) ) || options[ 0 ]
+				: options.find( ( o ) => {
+					const oVal = normalize( o.value );
+					const oText = normalize( o.textContent );
+					return oVal === val || oText === sourceText || oText === val || oVal === sourceText;
+				} );
+
+			if ( ! opt ) {
+				return;
+			}
+
+			select.value = opt.value;
+			select.selectedIndex = opt.index;
+
+			const $select = $( select );
+			$select.val( opt.value ).prop( 'selectedIndex', opt.index );
+
+			if ( typeof $select.selectric === 'function' ) {
+				try {
+					$select.selectric( 'refresh' );
+				} catch ( err ) {
+					// fallback
+				}
+			}
+
+			const $wrapper = $select.closest( '.selectric-wrapper' );
+			if ( $wrapper.length ) {
+				$wrapper.find( '.label' ).text( ( opt.textContent || opt.value ).trim() );
+				$wrapper.find( '.selectric-items li' ).removeClass( 'selected highlighted' );
+				$wrapper.find( `.selectric-items li[data-index="${ opt.index }"]` ).addClass( 'selected highlighted' );
+			}
+		} );
+	};
+
+	const syncFilterButtons = ( filterData ) => {
 		$( '.filter-btn' ).each( function () {
 			const $btn = $( this );
 			const target = normalize(
@@ -83,14 +127,13 @@ const EventPage = ( $ ) => {
 			);
 
 			if ( ! filterData ) {
-				$btn.toggleClass( 'active', ALL_VALUES.includes( target ) );
+				$btn.toggleClass( 'active', ALL_VALUES.has( target ) );
 			} else {
 				const isMatch = (
 					target === filterData.value ||
 					target === filterData.text ||
-					( target && filterData.value.includes( target ) ) ||
-					( target && filterData.text.includes( target ) ) ||
-					( target && target.includes( filterData.value ) )
+					( target && ( filterData.value.includes( target ) || target.includes( filterData.value ) ) ) ||
+					( target && ( filterData.text.includes( target ) || target.includes( filterData.text ) ) )
 				);
 				$btn.toggleClass( 'active', isMatch );
 			}
@@ -98,15 +141,11 @@ const EventPage = ( $ ) => {
 	};
 
 	const applyFilters = () => {
-		const locEl = document.getElementById( 'location' ) || document.querySelector( 'select[name="location"]' ) || locationSelect;
-		const evEl = document.getElementById( 'event-type' ) || document.querySelector( 'select[name="event-type"]' ) || eventSelect;
+		const locationData = getFilterData( getActiveLocationSelect() );
+		const eventData = getFilterData( getEventSelect() );
 
-		const locationData = getFilterData( locEl );
-		const eventData = getFilterData( evEl );
-
-		const items = document.querySelectorAll( '[data-location], [data-event]' );
-
-		items.forEach( ( item ) => {
+		const eventItems = document.querySelectorAll( '.event-item, [data-location], [data-event]' );
+		eventItems.forEach( ( item ) => {
 			let visible = true;
 
 			if ( locationData && item.hasAttribute( 'data-location' ) ) {
@@ -117,40 +156,46 @@ const EventPage = ( $ ) => {
 				visible = visible && matchFilter( item.dataset.event || item.getAttribute( 'data-event' ), eventData );
 			}
 
-			item.style.display = visible ? 'block' : 'none';
+			item.style.display = visible ? '' : 'none';
 		} );
 
-		// Проверка видимости карточек в контейнерах .event-items и управление блоком .no-events
-		const eventContainers = document.querySelectorAll( '.event-items' );
-		if ( eventContainers.length > 0 ) {
-			eventContainers.forEach( ( container ) => {
-				const containerItems = container.querySelectorAll( '.event-item, [data-location], [data-event]' );
-				const hasVisible = Array.from( containerItems ).some( ( item ) => item.style.display !== 'none' );
+		const eventSections = document.querySelectorAll( '.section-events' );
+		let hasVisibleSection = false;
 
-				let noEventsElements = [];
-				if ( container.parentElement ) {
-					noEventsElements = Array.from( container.parentElement.querySelectorAll( '.no-events' ) );
-				}
-				if ( ! noEventsElements.length && container.nextElementSibling?.classList?.contains( 'no-events' ) ) {
-					noEventsElements = [ container.nextElementSibling ];
-				}
-				if ( ! noEventsElements.length ) {
-					noEventsElements = Array.from( document.querySelectorAll( '.no-events' ) );
+		if ( eventSections.length > 0 ) {
+			eventSections.forEach( ( section ) => {
+				const sectionItems = Array.from( eventItems ).filter( ( item ) => section.contains( item ) );
+				let isSectionVisible;
+
+				if ( sectionItems.length > 0 ) {
+					isSectionVisible = sectionItems.some( ( item ) => item.style.display !== 'none' );
+				} else {
+					const otherItems = section.querySelectorAll( '.event-item, [data-location], [data-event], .event-items > *' );
+					isSectionVisible = otherItems.length > 0
+						? Array.from( otherItems ).some( ( item ) => item.style.display !== 'none' )
+						: false;
 				}
 
-				noEventsElements.forEach( ( noEventsEl ) => {
-					noEventsEl.style.display = hasVisible ? 'none' : 'flex';
-				} );
+				section.style.display = isSectionVisible ? '' : 'none';
+
+				if ( isSectionVisible ) {
+					hasVisibleSection = true;
+				}
 			} );
 		} else {
-			const allItems = document.querySelectorAll( '.event-item, [data-location], [data-event]' );
-			if ( allItems.length > 0 ) {
-				const hasVisible = Array.from( allItems ).some( ( item ) => item.style.display !== 'none' );
-				document.querySelectorAll( '.no-events' ).forEach( ( noEventsEl ) => {
-					noEventsEl.style.display = hasVisible ? 'none' : 'flex';
-				} );
-			}
+			hasVisibleSection = eventItems.length > 0 && Array.from( eventItems ).some( ( item ) => item.style.display !== 'none' );
 		}
+
+		const noEventElements = document.querySelectorAll(
+			'.no-event-section, #no-event-section, .no-events-section, #no-events-section, .no-events, #no-events'
+		);
+		noEventElements.forEach( ( noEventsEl ) => {
+			if ( hasVisibleSection ) {
+				noEventsEl.style.display = 'none';
+			} else {
+				noEventsEl.style.display = noEventsEl.classList.contains( 'no-events' ) ? 'flex' : 'block';
+			}
+		} );
 
 		syncFilterButtons( eventData );
 
@@ -162,7 +207,7 @@ const EventPage = ( $ ) => {
 	};
 
 	const setEventTypeFilter = ( targetRaw ) => {
-		const evEl = document.getElementById( 'event-type' ) || document.querySelector( 'select[name="event-type"]' ) || eventSelect;
+		const evEl = getEventSelect();
 		if ( ! evEl ) {
 			return false;
 		}
@@ -173,43 +218,32 @@ const EventPage = ( $ ) => {
 		}
 
 		const options = Array.from( evEl.options || [] );
-		let option = null;
-
-		if ( ALL_VALUES.includes( target ) ) {
-			option = options.find(
-				( opt ) => ALL_VALUES.includes( normalize( opt.value ) ) || ALL_VALUES.includes( normalize( opt.textContent ) ),
-			) || options[0];
-		} else {
-			option =
-				options.find( ( opt ) => normalize( opt.value ) === target ) ||
-				options.find( ( opt ) => normalize( opt.textContent ) === target ) ||
-				options.find( ( opt ) => normalize( opt.dataset?.target ) === target ) ||
-				options.find( ( opt ) => normalize( opt.dataset?.event ) === target ) ||
-				options.find( ( opt ) => normalize( opt.value ) && ( normalize( opt.value ).includes( target ) || target.includes( normalize( opt.value ) ) ) ) ||
-				options.find( ( opt ) => normalize( opt.textContent ) && ( normalize( opt.textContent ).includes( target ) || target.includes( normalize( opt.textContent ) ) ) );
-		}
+		const isAll = ALL_VALUES.has( target );
+		const option = isAll
+			? options.find( ( opt ) => ALL_VALUES.has( normalize( opt.value ) ) || ALL_VALUES.has( normalize( opt.textContent ) ) ) || options[ 0 ]
+			: options.find( ( opt ) => {
+				const optVal = normalize( opt.value );
+				const optText = normalize( opt.textContent );
+				const optTarget = normalize( opt.dataset?.target || opt.dataset?.event );
+				return (
+					optVal === target ||
+					optText === target ||
+					optTarget === target ||
+					( optVal && ( optVal.includes( target ) || target.includes( optVal ) ) ) ||
+					( optText && ( optText.includes( target ) || target.includes( optText ) ) )
+				);
+			} );
 
 		if ( ! option ) {
 			return false;
 		}
 
-		// Устанавливаем значение в нативном селекте
 		evEl.value = option.value;
-		options.forEach( ( opt, idx ) => {
-			opt.selected = ( idx === option.index );
-			if ( idx === option.index ) {
-				opt.setAttribute( 'selected', 'selected' );
-			} else {
-				opt.removeAttribute( 'selected' );
-			}
-		} );
 		evEl.selectedIndex = option.index;
 
 		const $select = $( evEl );
-		$select.val( option.value );
-		$select.prop( 'selectedIndex', option.index );
+		$select.val( option.value ).prop( 'selectedIndex', option.index );
 
-		// Обновляем Selectric
 		if ( typeof $select.selectric === 'function' ) {
 			try {
 				$select.selectric( 'refresh' );
@@ -225,7 +259,6 @@ const EventPage = ( $ ) => {
 			$wrapper.find( `.selectric-items li[data-index="${ option.index }"]` ).addClass( 'selected highlighted' );
 		}
 
-		// Вызываем события change и запускаем фильтрацию
 		$select.trigger( 'change' );
 		try {
 			evEl.dispatchEvent( new Event( 'change', { bubbles: true } ) );
@@ -257,19 +290,16 @@ const EventPage = ( $ ) => {
 		}
 	};
 
-
 	$( document )
 		.off( 'change.eventPage' )
-		.on( 'change.eventPage', '#location, #event-type, select[name="location"], select[name="event-type"]', applyFilters );
-
-	// Кнопки .filter-btn[data-target] обрабатываем в capture-фазе и через делегирование
-	document.addEventListener( 'click', onFilterBtnClick, true );
-
-	$( document )
-		.off( 'click.eventPage' )
-		.on( 'click.eventPage', '.filter-btn', function ( e ) {
-			onFilterBtnClick( e );
+		.on( 'change.eventPage', '#location, #location-m, #event-type, select[name="location"], select[name="location-m"], select[name="event-type"]', function ( e ) {
+			if ( e && e.target && ( e.target.id === 'location' || e.target.id === 'location-m' || e.target.name === 'location' || e.target.name === 'location-m' ) ) {
+				syncLocationSelects( e.target );
+			}
+			applyFilters();
 		} );
+
+	document.addEventListener( 'click', onFilterBtnClick, true );
 
 	applyFilters();
 };

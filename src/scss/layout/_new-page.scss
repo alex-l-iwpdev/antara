@@ -7785,6 +7785,10 @@ body{
         }
     }
     .select{
+        .selectric{
+            background: transparent !important;
+            border: none;
+        }
         .selectric-items{
             backdrop-filter: blur(10px);
             background: rgba(255, 255, 255, 0.5);
@@ -7850,6 +7854,10 @@ body{
                 background-size: 12px;
                 background-repeat: no-repeat;
                 background-position: center;
+                font-size: 0 !important;
+                &:after{
+                    display: none !important;
+                }
             }
         }
     }
@@ -8168,6 +8176,16 @@ html[lang="nl-NL"]{
     }
 }
 html[lang="fr-FR"]{
+    .event-items {
+        .event-item {
+            @media (max-width:377px){ 
+                .buttons{
+                    flex-direction: column;
+                    align-items: flex-start !important;
+                }
+            }
+        }
+    }
     .table-section {
         .table-responsive {
             .td{ 
@@ -8491,5 +8509,12 @@ html[lang="fr-FR"]{
                 }
             }
         }
+    }
+}
+.brxe-button.animation-yellow{ 
+    &:after{
+        box-shadow: 0 0 10px 5px #fada61 !important;
+        background: #fada61 !important;
+        z-index: -1 !important; 
     }
 }

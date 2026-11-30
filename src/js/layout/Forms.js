@@ -18,6 +18,7 @@ const Forms = ( $ ) => {
 	if($('select').length){
 		$('select').selectric({
 			maxHeight: 368,
+			arrowButtonMarkup: '<b class="button"></b>',
 		}); 
 	}
 	document.querySelectorAll( '.form-group' ).forEach( ( group ) => { 
