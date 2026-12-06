@@ -81,7 +81,8 @@ const Language = ( $ ) => {
 		'es': { 'open': 'Leer más', 'close': 'Leer menos' },
 		'en': { 'open': 'Read more', 'close': 'Read less' },
 		'nl': { 'open': 'Meer lezen', 'close': 'Toon minder' },
-		'fr': { 'open': 'En savoir plus', 'close': 'Masquer' }
+		'fr': { 'open': 'En savoir plus', 'close': 'Masquer' },
+		'ca': { 'open': 'Llegir més', 'close': 'Mostra menys' },
 	};
 	const translations = translateSrting[lang] || translateSrting['en'];
 

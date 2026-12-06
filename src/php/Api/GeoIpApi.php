@@ -11,7 +11,6 @@ namespace Iwpdev\Antara\Api;
 
 class GeoIpApi {
 	const GEO_IP_API_URL = 'https://api.ipinfo.io/lite/';
-	const GEO_IP_API_KEY = 'fb8aa1f6c1c3f1';
 
 	/**
 	 * Get client real IP address.
@@ -62,6 +61,7 @@ class GeoIpApi {
 	 * Retrieve country code based on IP address.
 	 *
 	 * @param string $ip
+	 *
 	 * @return string|false
 	 */
 	public function get_country_by_ip( string $ip ) {
@@ -89,7 +89,7 @@ class GeoIpApi {
 			return $cached_info;
 		}
 
-		$apiUrl   = self::GEO_IP_API_URL . $ip . '?token=' . self::GEO_IP_API_KEY;
+		$apiUrl   = self::GEO_IP_API_URL . $ip . '?token=' . defined( 'GEO_IP_API_KEY' ) ? GEO_IP_API_KEY : '';
 		$response = wp_remote_get(
 			$apiUrl,
 			[
@@ -130,6 +130,7 @@ class GeoIpApi {
 			$country_code = strtoupper( trim( $country_code ) );
 			$expire       = defined( 'DAY_IN_SECONDS' ) ? constant( 'DAY_IN_SECONDS' ) : 86400;
 			set_transient( $transient_key, $country_code, $expire );
+
 			return $country_code;
 		}
 
@@ -141,6 +142,7 @@ class GeoIpApi {
 	 *
 	 * @param string $ip
 	 * @param bool   $use_cookie
+	 *
 	 * @return string|false
 	 */
 	public function get_geo_info( $ip, bool $use_cookie = true ) {
@@ -162,6 +164,7 @@ class GeoIpApi {
 	 * Map detected country code to target language and location settings.
 	 *
 	 * @param string|false $country_code
+	 *
 	 * @return array
 	 */
 	public static function map_country_to_settings( $country_code ): array {
@@ -210,10 +213,61 @@ class GeoIpApi {
 				break;
 		}
 
+		// Browser language first: the language a visitor set in their browser decides,
+		// the country is only the fallback. The location (Barcelona or Keerbergen) stays based on the country.
+		$browser_language = self::get_browser_language();
+		if ( '' !== $browser_language ) {
+			$language = $browser_language;
+		}
+
 		return [
 			'language'      => $language,
 			'location'      => $location,
 			'location_name' => $location_name,
 		];
+	}
+
+	/**
+	 * Returns the first supported language from the browser Accept-Language header, or an empty string.
+	 *
+	 * @return string
+	 */
+	public static function get_browser_language(): string {
+		$header = ! empty( $_SERVER['HTTP_ACCEPT_LANGUAGE'] ) ? strtolower( sanitize_text_field( wp_unslash( $_SERVER['HTTP_ACCEPT_LANGUAGE'] ) ) ) : '';
+		if ( '' === $header ) {
+			return '';
+		}
+
+		$supported  = [ 'en', 'nl', 'fr', 'es', 'ca' ];
+		$candidates = [];
+
+		foreach ( explode( ',', $header ) as $index => $part ) {
+			$pieces = explode( ';', trim( $part ) );
+			$code   = substr( trim( $pieces[0] ), 0, 2 );
+			$q      = 1.0;
+			if ( isset( $pieces[1] ) && 0 === strpos( trim( $pieces[1] ), 'q=' ) ) {
+				$q = (float) substr( trim( $pieces[1] ), 2 );
+			}
+			if ( $q > 0 && in_array( $code, $supported, true ) ) {
+				$candidates[] = [ $q, $index, $code ];
+			}
+		}
+
+		if ( empty( $candidates ) ) {
+			return '';
+		}
+
+		usort(
+			$candidates,
+			function ( $a, $b ) {
+				if ( $a[0] == $b[0] ) {
+					return $a[1] - $b[1];
+				}
+
+				return ( $a[0] < $b[0] ) ? 1 : -1;
+			}
+		);
+
+		return $candidates[0][2];
 	}
 }

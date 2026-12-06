@@ -22,7 +22,7 @@ class Main {
 	/**
 	 * Theme version.
 	 */
-	const THEME_VERSION = '1.3.12';
+	const THEME_VERSION = '1.3.16';
 
 	/**
 	 * Internal flag to avoid infinite loops while syncing WPML statuses.
@@ -79,7 +79,7 @@ class Main {
 		// Do the same for Polylang translations.
 		add_action( 'transition_post_status', [ $this, 'sync_pll_translations_to_draft' ], 10, 3 );
 
-		add_action( 'template_redirect', [ $this, 'auto_detect_geo_and_language' ], 1 );
+//		add_action( 'template_redirect', [ $this, 'auto_detect_geo_and_language' ], 1 );
 
 		add_action( 'admin_post_welcome_modal', [ 'Iwpdev\Antara\Main', 'welcome_modal_handler' ] );
 		add_action( 'admin_post_nopriv_welcome_modal', [ 'Iwpdev\Antara\Main', 'welcome_modal_handler' ] );
@@ -89,8 +89,65 @@ class Main {
 		add_action( 'wp_ajax_nopriv_get_location', [ $this, 'get_location' ] );
 		add_filter( 'gform_next_button', [ $this, 'input_to_button' ], 10, 2 );
 		add_filter( 'gform_previous_button', [ $this, 'input_to_button' ], 10, 2 );
-		add_filter( 'gform_submit_button', [ $this, 'gf_add_custom_css_classes'], 10, 2 );
+		add_filter( 'gform_submit_button', [ $this, 'gf_add_custom_css_classes' ], 10, 2 );
 		add_filter( 'gform_submit_button', [ $this, 'input_to_button' ], 10, 2 );
+
+		add_filter( 'pll_rel_hreflang_attributes', function ( $hreflangs ) {
+			if ( isset( $hreflangs['en'] ) && ! isset( $hreflangs['x-default'] ) ) {
+				$hreflangs['x-default'] = $hreflangs['en'];
+			}
+
+			return $hreflangs;
+		} );
+
+		add_action( 'wp_head', function () {
+			if ( is_admin() || ! function_exists( 'pll_the_languages' ) || ! function_exists( 'pll_current_language' ) ) {
+				return;
+			}
+			$map   = [];
+			$langs = pll_the_languages( [ 'raw' => 1, 'hide_if_no_translation' => 0, 'hide_if_empty' => 0 ] );
+			if ( is_array( $langs ) ) {
+				foreach ( $langs as $l ) {
+					if ( empty( $l['no_translation'] ) && ! empty( $l['url'] ) ) {
+						$map[ $l['slug'] ] = $l['url'];
+					}
+				}
+			}
+			$cfg = [
+					'cur'      => pll_current_language( 'slug' ),
+					'map'      => $map,
+					'fallback' => 'en', // Рішення D1 (вкладка 6)
+			];
+			?>
+			<script id="antaraLangSwitch" nowprocket data-no-minify="1" data-no-optimize="1" data-cfasync="false">
+				(function (c) {
+					try {
+						// 1. Ручний вибір мови має пріоритет (cookie ставить language.js)
+						if (/(?:^|;\s*)user_set_language=/.test(document.cookie)) return;
+						// 2. Боти ніколи не перенаправляються (SEO)
+						if (/bot|crawl|spider|slurp|preview|lighthouse|pagespeed|headless|facebookexternalhit/i.test(navigator.userAgent)) return;
+						// 3. Тільки перша сторінка візиту (і захист від циклу)
+						var ss = window.sessionStorage;
+						if (ss.getItem('antara_lang_checked')) return;
+						ss.setItem('antara_lang_checked', '1');
+						// 4. Перша підтримана мова зі списку браузера
+						var SUP  = ['en', 'nl', 'fr', 'es', 'ca'];
+						var list = (navigator.languages && navigator.languages.length) ? navigator.languages : [navigator.language || ''];
+						var want = null;
+						for (var i = 0; i < list.length; i++) {
+							var l = String(list[i] || '').slice(0, 2).toLowerCase();
+							if (SUP.indexOf(l) > -1) { want = l; break; }
+						}
+						if (!want) want = c.fallback;
+						// 5. Вже правильна мова, або немає перекладу → залишаємось
+						if (want === c.cur || !c.map[want]) return;
+						// 6. Перехід без запису в історію (кнопка «Назад» працює нормально), зберігаємо utm/fbclid
+						location.replace(c.map[want] + location.search + location.hash);
+					} catch (e) {}
+				})(<?php echo wp_json_encode( $cfg ); ?>);
+			</script>
+			<?php
+		}, 1 );
 	}
 
 	/**
@@ -104,21 +161,21 @@ class Main {
 		$fragment = WP_HTML_Processor::create_fragment( $button );
 		$fragment->next_token();
 
-		$attributes = array( 'id', 'type', 'class', 'onclick' );
-			$data_attributes = $fragment->get_attribute_names_with_prefix( 'data-' );
-			if ( ! empty( $data_attributes ) ) {
-					$attributes = array_merge( $attributes, $data_attributes );
-			}
+		$attributes      = [ 'id', 'type', 'class', 'onclick' ];
+		$data_attributes = $fragment->get_attribute_names_with_prefix( 'data-' );
+		if ( ! empty( $data_attributes ) ) {
+			$attributes = array_merge( $attributes, $data_attributes );
+		}
 
-			$new_attributes = array();
-			foreach ( $attributes as $attribute ) {
-					$value = $fragment->get_attribute( $attribute );
-					if ( ! empty( $value ) ) {
-							$new_attributes[] = sprintf( '%s="%s"', $attribute, esc_attr( $value ) );
-					}
+		$new_attributes = [];
+		foreach ( $attributes as $attribute ) {
+			$value = $fragment->get_attribute( $attribute );
+			if ( ! empty( $value ) ) {
+				$new_attributes[] = sprintf( '%s="%s"', $attribute, esc_attr( $value ) );
 			}
+		}
 
-			return sprintf( '<div class="submit-button-wrapper"><button %s><i class="ti-email"></i><span>%s</span></button></div>', implode( ' ', $new_attributes ), esc_html( $fragment->get_attribute( 'value' ) ) );
+		return sprintf( '<div class="submit-button-wrapper"><button %s><i class="ti-email"></i><span>%s</span></button></div>', implode( ' ', $new_attributes ), esc_html( $fragment->get_attribute( 'value' ) ) );
 	}
 
 	/**
@@ -129,16 +186,16 @@ class Main {
 	 * @return string the updated HTML;
 	 */
 	public function gf_add_custom_css_classes( $button ) {
-			$fragment = WP_HTML_Processor::create_fragment( $button );
-			$fragment->next_token();
+		$fragment = WP_HTML_Processor::create_fragment( $button );
+		$fragment->next_token();
 
-			$classes = [ 'bricks-button', 'bricks-background-primary', 'icon-left' ];
+		$classes = [ 'bricks-button', 'bricks-background-primary', 'icon-left' ];
 
-			foreach ( $classes as $class ) {
-				$fragment->add_class( $class );
-			}
+		foreach ( $classes as $class ) {
+			$fragment->add_class( $class );
+		}
 
-			return $fragment->get_updated_html();
+		return $fragment->get_updated_html();
 	}
 
 	/**
@@ -676,8 +733,8 @@ class Main {
 		if ( $user_set_location && ! empty( $_COOKIE['location'] ) ) {
 			$target_loc = sanitize_text_field( wp_unslash( $_COOKIE['location'] ) );
 			$locations  = [
-				'es' => 'Barcelona, Spain',
-				'be' => 'Keerbergen, Belgium',
+					'es' => 'Barcelona, Spain',
+					'be' => 'Keerbergen, Belgium',
 			];
 			if ( isset( $locations[ $target_loc ] ) ) {
 				$target_loc_name = $locations[ $target_loc ];
@@ -705,7 +762,7 @@ class Main {
 		$_COOKIE['geo_client_ip'] = $ip;
 		$_COOKIE['pll_language']  = $target_lang;
 		$_COOKIE['location']      = $target_loc;
-		$_COOKIE['location_name']  = $target_loc_name;
+		$_COOKIE['location_name'] = $target_loc_name;
 
 		// If user manually selected their language preference, do not auto-redirect
 		if ( $user_set_language ) {
@@ -785,8 +842,8 @@ class Main {
 
 		// Also set location_name if we can find it
 		$locations = [
-			'es' => 'Barcelona, Spain',
-			'be' => 'Keerbergen, Belgium',
+				'es' => 'Barcelona, Spain',
+				'be' => 'Keerbergen, Belgium',
 		];
 		if ( isset( $locations[ $location ] ) ) {
 			setcookie( 'location_name', $locations[ $location ], $expire, COOKIEPATH, COOKIE_DOMAIN );
@@ -842,15 +899,44 @@ class Main {
 			$country = $geo_api->get_geo_info( $ip );
 		}
 
-		$country = strtolower( $country ?: 'be' );
+		$country  = strtolower( $country ?: 'be' );
+		$settings = GeoIpApi::map_country_to_settings( $country );
+		$this->remember_location( $settings['location'], $settings['location_name'] );
 
-		switch ( $country ) {
-			case 'es':
-				wp_send_json_success( [ 'location' => __( 'Barcelona, Spain', 'bricks' ) ] );
-				break;
-			default:
-				wp_send_json_success( [ 'location' => __( 'Keerbergen, Belgium', 'bricks' ) ] );
+		wp_send_json_success(
+				[
+						'location'      => $settings['location_name'],
+						'location_name' => $settings['location_name'],
+				]
+		);
+	}
+
+	/**
+	 * Remember the detected location unless a location cookie already exists.
+	 *
+	 * @param string $location      Location slug.
+	 * @param string $location_name Human-readable location name.
+	 *
+	 * @return void
+	 */
+	private function remember_location( string $location, string $location_name ): void {
+		if ( ! empty( $_COOKIE['location'] ) || headers_sent() ) {
+			return;
 		}
+
+		$expires = time() + ( 7 * ( defined( 'DAY_IN_SECONDS' ) ? DAY_IN_SECONDS : 86400 ) );
+		$options = [
+				'expires'  => $expires,
+				'path'     => '/',
+				'secure'   => is_ssl(),
+				'httponly' => false,
+				'samesite' => 'Lax',
+		];
+
+		setcookie( 'location', $location, $options );
+		setcookie( 'location_name', $location_name, $options );
+		$_COOKIE['location']      = $location;
+		$_COOKIE['location_name'] = $location_name;
 	}
 
 

@@ -43,7 +43,11 @@ const Modal = ( $ ) => {
 		'fr': {
 			'default': 'Lire plus',
 			'open': 'Lire moins',
-		}
+		},
+		'ca': {
+			'default': 'Llegir més',
+			'open': 'Mostra menys',
+		},
 	};
 
 	const getLanguage = () => {
@@ -304,33 +308,50 @@ const Modal = ( $ ) => {
 		if ( topHideTimer ) clearTimeout( topHideTimer );
 	}, { once: true } );
 
-	const locationText = getCookie( 'location_name' );
-	if ( locationText ) {
+	const setLocationText = ( locationText ) => {
+		if ( ! locationText ) return false;
 
 		if ( locationHField.length ) {
 			locationHField.val( locationText );
 		}
-
 		if ( langHField.length ) {
 			langHField.val( getCookie( 'pll_language' ) || 'EN' );
 		}
-
 		$( '.location-wrapper .brx-submenu-toggle span' ).text( locationText );
-	} else {
-		// Fallback if cookie is not yet available on client side
+		return true;
+	};
+
+	const getLocationFallback = () => {
 		$.ajax( {
 			type: 'POST',
 			url: appData.ajaxUrl,
 			data: { action: 'get_location' },
 			success: function( res ) {
 				if ( res.success && res.data && res.data.location ) {
-					$( '.location-wrapper .brx-submenu-toggle span' ).text( res.data.location );
-					if ( locationHField.length ) {
-						locationHField.val( res.data.location );
-					}
+					setLocationText( res.data.location );
 				}
 			}
 		} );
+	};
+
+	const geoBlocksExist = document.querySelector( '.geo-content-shortcode' );
+	if ( ! geoBlocksExist ) {
+		if ( ! setLocationText( getCookie( 'location_name' ) ) ) {
+			getLocationFallback();
+		}
+	} else {
+		let geoReadyHandled = false;
+		const onGeoReady = () => {
+			if ( geoReadyHandled ) return;
+			geoReadyHandled = true;
+			clearTimeout( geoReadyTimeout );
+			document.removeEventListener( 'antara:geo-ready', onGeoReady );
+			if ( ! setLocationText( getCookie( 'location_name' ) ) ) {
+				getLocationFallback();
+			}
+		};
+		const geoReadyTimeout = setTimeout( onGeoReady, 3000 );
+		document.addEventListener( 'antara:geo-ready', onGeoReady, { once: true } );
 	}
 
 	$( document ).on( 'click', 'a[location], [location]', function( e ) {

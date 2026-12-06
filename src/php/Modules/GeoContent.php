@@ -68,8 +68,26 @@ class GeoContent {
 	 * @return string
 	 */
 	public function render_shortcode( $atts ): string {
+		$atts = shortcode_atts( [ 'id' => 0 ], is_array( $atts ) ? $atts : [], 'geo_content' );
+		$post_id = absint( $atts['id'] );
+		$content = get_fields( $post_id, 'geo_content' );
 
-		return '<div class="geo-content-shortcode" data-id="' . $atts['id'] . '"></div>';
+		// Some entries store the repeater rows inside a group named "contents".
+		if ( isset( $content['contents'] ) && is_array( $content['contents'] ) ) {
+			$content = $content['contents'];
+		}
+
+		$has_code_content = false;
+		if ( is_array( $content ) ) {
+			foreach ( $content as $item ) {
+				if ( is_array( $item ) && ! empty( $item['code_content'] ) ) {
+					$has_code_content = true;
+					break;
+				}
+			}
+		}
+
+		return '<div class="geo-content-shortcode" data-id="' . $post_id . '" data-code="' . ( $has_code_content ? '1' : '0' ) . '"></div>';
 	}
 
 	/**
@@ -78,18 +96,27 @@ class GeoContent {
 	 * @return void
 	 */
 	public function get_geo_content(): void {
-		$nonce = ! empty( $_POST['nonce'] ) ? filter_var( wp_unslash( $_POST['nonce'] ), FILTER_SANITIZE_FULL_SPECIAL_CHARS ) : '';
-		if ( ! wp_verify_nonce( $nonce, self::GEO_CONTENT_ACTION_AND_NONCE ) ) {
-			wp_send_json_error(
-				[
-					'message' => 'Invalid nonce',
-				]
-			);
+		$raw_ids = isset( $_POST['ids'] ) ? wp_unslash( $_POST['ids'] ) : [];
+		if ( is_string( $raw_ids ) ) {
+			$raw_ids = explode( ',', $raw_ids );
 		}
 
-		$ids = ! empty( $_POST['ids'] ) ? filter_var_array( $_POST['ids'], FILTER_VALIDATE_INT ) : '';
+		$ids = [];
+		if ( is_array( $raw_ids ) ) {
+			foreach ( $raw_ids as $raw_id ) {
+				if ( ! is_scalar( $raw_id ) ) {
+					continue;
+				}
 
-		if ( empty( $ids ) ) {
+				$id = filter_var( trim( (string) $raw_id ), FILTER_VALIDATE_INT );
+				if ( false !== $id && $id > 0 ) {
+					$ids[] = $id;
+				}
+			}
+		}
+
+		$ids = array_values( array_unique( $ids ) );
+		if ( empty( $ids ) || count( $ids ) > 100 ) {
 			wp_send_json_error(
 				[
 					'message' => 'Invalid ids',
@@ -102,6 +129,8 @@ class GeoContent {
 
 		$country       = $geo_api->get_geo_info( $ip );
 		$country       = strtoupper( $country ?: 'DEFAULT' );
+		$location_settings = GeoIpApi::map_country_to_settings( $country );
+		$this->remember_location( $location_settings['location'], $location_settings['location_name'] );
 		$country_aliases = [
 			'ES' => [ 'ES', 'SPAIN', 'ESPANA', 'ESPAÑA' ],
 			'BE' => [ 'BE', 'BELGIUM', 'BELGIQUE', 'BELGIE' ],
@@ -111,6 +140,11 @@ class GeoContent {
 
 		$content_array = [];
 		foreach ( $ids as $id ) {
+			$post = get_post( $id );
+			if ( ! $post || 'geo-content' !== $post->post_type || 'publish' !== $post->post_status ) {
+				continue;
+			}
+
 			$content = get_fields( $id, 'geo_content' );
 
 			// Check if field is a group with a 'contents' repeater.
@@ -123,8 +157,11 @@ class GeoContent {
 				$default_content = null;
 
 				foreach ( $content as $item ) {
+					if ( ! is_array( $item ) ) {
+						continue;
+					}
 
-					$item_country = strtoupper( trim( $item['country'] ?? '' ) );
+					$item_country = isset( $item['country'] ) && is_scalar( $item['country'] ) ? strtoupper( trim( (string) $item['country'] ) ) : '';
 					$item_content = ( ! empty( $item['code'] ) && ! empty( $item['code_content'] ) ) ? $item['code_content'] : ( $item['content'] ?? '' );
 
 					$is_match = ( $item_country === $country );
@@ -154,7 +191,41 @@ class GeoContent {
 			}
 		}
 
-		wp_send_json_success( $content_array );
+		wp_send_json(
+			[
+				'success'       => true,
+				'data'          => $content_array,
+				'location'      => $location_settings['location'],
+				'location_name' => $location_settings['location_name'],
+			]
+		);
+	}
+
+	/**
+	 * Remember the detected location unless a location cookie already exists.
+	 *
+	 * @param string $location      Location slug.
+	 * @param string $location_name Human-readable location name.
+	 * @return void
+	 */
+	private function remember_location( string $location, string $location_name ): void {
+		if ( ! empty( $_COOKIE['location'] ) || headers_sent() ) {
+			return;
+		}
+
+		$expires = time() + ( 7 * ( defined( 'DAY_IN_SECONDS' ) ? DAY_IN_SECONDS : 86400 ) );
+		$options = [
+			'expires'  => $expires,
+			'path'     => '/',
+			'secure'   => is_ssl(),
+			'httponly' => false,
+			'samesite' => 'Lax',
+		];
+
+		setcookie( 'location', $location, $options );
+		setcookie( 'location_name', $location_name, $options );
+		$_COOKIE['location']      = $location;
+		$_COOKIE['location_name'] = $location_name;
 	}
 
 }

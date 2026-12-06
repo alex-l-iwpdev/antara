@@ -987,3 +987,9 @@ body:has(.banner){
 .brxe-block.open-modal{
  z-index: 10;
 }
+
+.geo-content-shortcode:empty:not([data-code="1"]) {
+  min-height: 1.6em;            /* підібрати: pill / картка */
+  border-radius: 999px;
+  background: rgba(0, 0, 0, .04);
+}
